@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <base href="/ural-batyr/">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Кроссплатформенная казуальная 3D этно-головоломка по башкирскому эпосу.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, shrink-to-fit=no, viewport-fit=cover">
+
+  <link rel="icon" type="image/png" href="favicon.png"/>
+  <title>Маджонг: Урал-Батыр</title>
+  <link rel="manifest" href="manifest.json">
+
+  <script>
+    window._vkBridgeReady = new Promise(function(resolve) {
+      function onBridgeLoaded() {
+        if (window.vkBridge) {
+          window.vkBridge.send('VKWebAppInit')
+            .then(function() { console.log('VKWebAppInit OK'); })
+            .catch(function(err) { console.error('VKWebAppInit error:', err); })
+            .finally(function() { resolve(window.vkBridge); });
+        } else {
+          resolve(null);
+        }
+      }
+
+      var s = document.createElement('script');
+      var host = 'https://cdn.' + 'jsdelivr.net';
+      var pkg = '/npm/@vkontakte/' + 'vk-bridge';
+      var file = '/dist/browser.min.js';
+      s.src = host + pkg + file;
+      s.onload = onBridgeLoaded;
+      s.onerror = function() {
+        var fb = document.createElement('script');
+        var fbHost = 'https://' + 'unpkg.com';
+        fb.src = fbHost + pkg + file;
+        fb.onload = onBridgeLoaded;
+        fb.onerror = function() { resolve(null); };
+        document.head.appendChild(fb);
+      };
+      document.head.appendChild(s);
+    });
+  </script>
+
+  <style>
+    html, body {
+      background-color: #141414;
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: manipulation;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    document.addEventListener('visibilitychange', function() {
+      const audios = document.querySelectorAll('audio, video');
+      audios.forEach(function(el) {
+        if (document.hidden) {
+          el.pause();
+        }
+      });
+    });
+
+    window.UralPlatformBridge = {
+      platform: 'vk',
+      ysdk: null,
+
+      init: async function() {
+        const bridge = await window._vkBridgeReady;
+        if (bridge) {
+          try {
+            this.platform = 'vk';
+            bridge.send('VKWebAppCheckNativeAds', { ad_format: 'reward' }).catch(function() {});
+            bridge.send('VKWebAppCheckNativeAds', { ad_format: 'interstitial' }).catch(function() {});
+            return 'vk';
+          } catch (e) {}
+        }
+        this.platform = 'local';
+        return 'local';
+      },
+
+      showBestPayingAd: function() {
+        return new Promise(function(resolve) {
+          if (window.vkBridge) {
+            window.vkBridge.send('VKWebAppShowNativeAds', { ad_format: 'reward' })
+              .then(function(data) {
+                if (data && data.result) resolve(true);
+                else throw new Error('Reward empty');
+              })
+              .catch(function() {
+                window.vkBridge.send('VKWebAppShowNativeAds', { ad_format: 'interstitial' })
+                  .then(function(data) { resolve(Boolean(data && data.result)); })
+                  .catch(function() { resolve(false); });
+              });
+            return;
+          }
+          resolve(false);
+        });
+      },
+
+      showInterstitialAd: function() {
+        return new Promise(function(resolve) {
+          if (window.vkBridge) {
+            window.vkBridge.send('VKWebAppShowNativeAds', { ad_format: 'interstitial' })
+              .then(function() { resolve(true); })
+              .catch(function() { resolve(false); });
+            return;
+          }
+          resolve(false);
+        });
+      },
+
+      purchaseItem: function(itemId) {
+        return new Promise(async function(resolve) {
+          if (window.vkBridge) {
+            try {
+              const data = await window.vkBridge.send('VKWebAppShowOrderBox', {
+                type: 'item',
+                item: itemId
+              });
+              resolve(Boolean(data && data.success));
+            } catch (e) {
+              resolve(false);
+            }
+            return;
+          }
+          resolve(false);
+        });
+      },
+
+      // --- ОБЛАЧНОЕ СОХРАНЕНИЕ ПРОГРЕССА В VK STORAGE ---
+      saveCloudData: async function(key, value) {
+        // Дублируем в localStorage как страховку для локального запуска
+        try {
+          localStorage.setItem('vk_backup_' + key, value);
+        } catch (_) {}
+
+        const bridge = await window._vkBridgeReady;
+        if (bridge) {
+          try {
+            const data = await bridge.send('VKWebAppStorageSet', {
+              key: key,
+              value: value
+            });
+            return Boolean(data && data.result);
+          } catch (e) {
+            console.error('VKWebAppStorageSet error:', e);
+            return false;
+          }
+        }
+        return false;
+      },
+
+      loadCloudData: async function(key) {
+        const bridge = await window._vkBridgeReady;
+        if (bridge) {
+          try {
+            const data = await bridge.send('VKWebAppStorageGet', {
+              keys: [key]
+            });
+            if (data && Array.isArray(data.keys)) {
+              const found = data.keys.find(function(item) { return item.key === key; });
+              if (found && typeof found.value === 'string' && found.value.length > 0) {
+                return found.value;
+              }
+            }
+          } catch (e) {
+            console.error('VKWebAppStorageGet error:', e);
+          }
+        }
+
+        // Резервное чтение при запуске вне ВК
+        try {
+          return localStorage.getItem('vk_backup_' + key) || '';
+        } catch (_) {
+          return '';
+        }
+      },
+
+      // --- ПРИГЛАШЕНИЕ ДРУЗЕЙ ВКОНТАКТЕ ---
+      inviteFriends: async function() {
+        const bridge = await window._vkBridgeReady;
+        if (bridge) {
+          try {
+            const data = await bridge.send('VKWebAppShowInviteBox', {});
+            return Boolean(data && data.success);
+          } catch (e) {
+            console.error('VKWebAppShowInviteBox error:', e);
+            return false;
+          }
+        }
+        return false;
+      }
+    };
+  </script>
+
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
